@@ -568,7 +568,18 @@ body.audioMode #hint{bottom:calc(18px + var(--dock));z-index:10}
 @media(hover:hover){.recBtn:not(.green):not(.here):not(.onAir):hover,.myItem:hover,#portal .topTool:hover,#portal .libraryTabs button:hover{background-color:#eef4ec}}
 @media(prefers-reduced-motion:no-preference){#portal[data-page="play"] .now,#portal[data-page="browse"] .shelfBlock,#portal[data-page="mine"] #mine{animation:yiyaEnter .21s ease-out both}@keyframes yiyaEnter{from{opacity:.3;transform:translateY(5px)}}}
 @media(max-width:959px){#portal[data-page=play] .wrap>footer{display:none}}
-</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"></head>
+</style><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><style>#portal #trackNotice{margin-top:10px;background:#eaf3ed;color:#174d3f;border-radius:16px;font-size:17px;font-weight:600;line-height:1.45;padding:9px 13px;text-align:center}
+#trackNotice .noticeRow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#trackNotice button{color:#14533e;font-weight:700;min-height:44px;padding:6px 12px;background:#fff;border:1px solid #b0ccbf;border-radius:12px;font-size:16px}
+#trackNotice #tryAudio{margin:5px auto}
+#portal #audioWait:not([hidden])+#tryAudio+#downloadLine:not([hidden]){border-top:1px solid #cddfd4;margin-top:7px;padding-top:6px}
+#portal #loadAnnouncement{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+#readNotice{color:#175640;text-align:center;font-weight:600;font-size:17px}
+.listenBtn[data-busy] svg{display:none}
+.listenBtn[data-busy]::before{content:'';box-sizing:border-box;width:21px;height:21px;border:3px solid #ffffff75;border-top-color:white;border-radius:100%;animation:listenWait .95s linear infinite}
+@keyframes listenWait{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.listenBtn[data-busy]::before{animation:none}}
+</style></head>
 <body class="audioMode"><dialog id="timerPanel" aria-labelledby="timerTitle"></dialog><div id="portal"><div style="text-align:center;margin-top:35vh;color:#17654d;font-size:24px;font-weight:600">咿呀时光</div></div><audio preload="metadata" id="narrator"></audio><dialog id="book" aria-labelledby="bookName"></dialog><header class="top"><div class="bar" id="bar"></div></header><div id="warn" role="alert" hidden></div><main id="main"></main><dialog id="dialog" aria-labelledby="dTitle"></dialog><div class="hint" id="hint" role="status"></div><input type="file" id="import" accept=".json,application/json" hidden>
 <script>
 'use strict';
@@ -1215,10 +1226,10 @@ function appState(){
  $('headingTool').hidden=packaged()&&location.protocol==='file:';
  $('headingTool').setAttribute('aria-label',isInstalled()?'离线与安装':'安装到桌面');
  const box=$('miniTitle');box.textContent=currentBook().zh;
- $('miniArt').src=currentBook().art;miniSync();
+ $('miniArt').src=firstSource(currentBook().art);miniSync();
  $('sourceNote').textContent=isSong()?'':originalOn()?'正在使用家人原声':useFamily?'AI 合成 · 我的音色':'';
  if('mediaSession' in navigator){
-  try{navigator.mediaSession.metadata=new MediaMetadata({title:currentBook().zh,artist:isSong()?currentBook().kind:(originalOn()?'家人原声 · ':'')+modeLabels[mode],album:'咿呀时光',artwork:[{src:currentBook().art,type:'image/webp'}]})}catch{}
+  try{navigator.mediaSession.metadata=new MediaMetadata({title:currentBook().zh,artist:isSong()?currentBook().kind:(originalOn()?'家人原声 · ':'')+modeLabels[mode],album:'咿呀时光',artwork:[{src:firstSource(currentBook().art),type:'image/webp'}]})}catch{}
  }
 }
 function miniSync(){
@@ -1233,7 +1244,7 @@ function pageTo(next,remember=true){
  }
  appPage=next;portal.dataset.page=next;
  if(next==='mine')myPage();
- appState();window.scrollTo(0,0);
+ appState();paintNotice();window.scrollTo(0,0);
 
 }
 function closeSubpage(){
@@ -1278,14 +1289,17 @@ function showInstall(){
  appModal(isInstalled()?'咿呀时光':'添加到桌面',copy+'<p class="fine">安装后打开一次，在「我的」中下载离线内容。请在常用的版本里录故事，录音不会跨浏览器同步。</p>')
 }
 function refreshOffline(){
+ paintNotice();
  if($('offlineText')){
   $('offlineText').textContent=offlineLabel();
   $('offlineBar').max=fileCount||1;$('offlineBar').value=savedCount;
   $('offlineBar').hidden=!fileCount;
-  $('saveOffline').disabled=savingOffline||!!fileCount&&fileCount===savedCount;
-  $('saveOffline').textContent=savingOffline?'正在下载…':fileCount&&fileCount===savedCount?'已下载':savedCount?'继续下载':'下载到本机'
+  $('saveOffline').disabled=!!fileCount&&fileCount===savedCount;
+  $('saveOffline').textContent=savingOffline?'暂停下载':fileCount&&fileCount===savedCount?'已下载':savedCount?'继续下载':'下载到本机'
  }
- if(appPage==='mine')myPage()
+ if(appPage==='mine'){
+  const el=$('mine').querySelector('[data-app=offline] small');if(el)el.textContent=offlineLabel()
+ }
 }
 function swMessage(type){
  const sw=navigator.serviceWorker?.controller||swReg?.active;
@@ -1297,7 +1311,9 @@ async function setupOffline(){
  try{
   navigator.serviceWorker.addEventListener('message',({data})=>{
    if(data?.kind!=='yiya-progress')return;
-   if(savingOffline&&!data.saving&&data.query)return;
+   if(savingOffline&&!data.saving&&data.query&&!data.paused)return;
+   if($('pauseQueue'))$('pauseQueue').disabled=false;
+   if(savingOffline&&!data.saving&&data.paused)toast('下载已暂停，已保存的内容会保留');
    fileCount=data.all;savedCount=data.done;savingOffline=data.saving;offlineError=data.failed?'部分文件未下载，请联网重试。':'';refreshOffline()
   });
   const previous=navigator.serviceWorker.controller;
@@ -1323,7 +1339,9 @@ document.addEventListener('click',async e=>{
  case 'install':showInstall();break;
  case 'top':if(isInstalled())offlinePanel();else showInstall();break;
  case 'offline':offlinePanel();break;
- case 'saveOffline':savingOffline=true;offlineError='';refreshOffline();swMessage('save');break;
+ case 'retrySound':retrySound();break;
+ case 'pauseQueue':pauseQueue();break;
+ case 'saveOffline':if(savingOffline){pauseQueue();break} savingOffline=true;offlineError='';refreshOffline();swMessage('save');break;
  case 'dismiss':deviceSheet.close();break;
  case 'prompt':if(installPrompt){const req=installPrompt;installPrompt=null;deviceSheet.close();try{await req.prompt();await req.userChoice}catch{showInstall()}}break;
  case 'take':case 'draft':case 'newRec':{
@@ -1457,7 +1475,7 @@ function swapLibrary(music){
  headAudio();keepPlace();
  if(running)loadAt(when,true);
 }
-function stepLabel(){return generating?'正在合成':playing?'暂停':ended?'再听一遍':when>.1?'继续播放':isSong()?'播放音乐':'播放故事'}
+function stepLabel(){return generating?'正在合成':waitStarted&&playing?'缓冲中':playing?'暂停':ended?'再听一遍':when>.1?'继续播放':isSong()?'播放音乐':'播放故事'}
 function controls(){
  return '<div class="timebar"><span class="elapsed">'+clockText(when)+'</span><input class="scrub" type="range" aria-label="播放进度" min="0" max="'+full()+'" value="'+when+'" step="0.1"><span class="duration">'+clockText(full())+'</span></div>'
 }
@@ -1471,7 +1489,7 @@ function shelf(){
  $('shelfTabs').innerHTML=isSong()?aBtn('importSongs','＋ 添加歌曲','addButton')+aBtn('favorites',I('heart')+'收藏','favButton','','歌曲收藏',pressed(filter===4)):kinds.map((name,j)=>aBtn('filter',(j===4?I('heart'):'')+name,'',j,'',pressed(j===filter))).join('');
  $('storyList').innerHTML=ids.map(i=>{
   const b=books[i],total=b.timing[mode].at(-1);
-  return '<li>'+aBtn('pick','<img loading="lazy" decoding="async" src="'+b.art+'" alt=""><span class="names"><strong>'+esc(b.zh)+'</strong><small>'+esc(originalOn(i,mode)?'家人原声':b.vocal?b.en:b.kind)+' · <span>'+clockText(total)+'</span></small></span><span class="itemPlay">'+I(playing&&i===ix?'pause':'play')+'</span>','choose'+(i===ix?' current':''),i,(playing&&i===ix?'暂停':'播放')+esc(b.zh))+'</li>'
+  return '<li>'+aBtn('pick','<img loading="lazy" crossorigin="anonymous" decoding="async" src="'+firstSource(b.art)+'" alt=""><span class="names"><strong>'+esc(b.zh)+'</strong><small>'+esc(originalOn(i,mode)?'家人原声':b.vocal?b.en:b.kind)+' · <span>'+clockText(total)+'</span></small></span><span class="itemPlay">'+I(playing&&i===ix?'pause':'play')+'</span>','choose'+(i===ix?' current':''),i,(playing&&i===ix?'暂停':'播放')+esc(b.zh))+'</li>'
  }).join('');
  $('emptyBooks').hidden=ids.length!==0;
  $('emptyBooks').textContent=storySearch?'没有找到，换个名字试试。':'点标题旁的爱心，就能收藏。';
@@ -1479,17 +1497,18 @@ function shelf(){
  $('resetFind').hidden=!storySearch
 }
 function headAudio(){
+ firstFallback=false;
  const b=currentBook();
  portal.classList.toggle('musicView',isSong());
  for(const item of portal.querySelectorAll('[data-story="library"]'))item.setAttribute('aria-pressed',String(!!Number(item.dataset.value)===isSong()));
- if($('showCover').getAttribute('src')!==b.art)$('showCover').src=b.art;
+ if($('showCover').getAttribute('src')!==firstSource(b.art))$('showCover').src=firstSource(b.art);
  $('titleZh').textContent=b.zh;$('titleEn').textContent=b.en;
  $('heartBox').innerHTML=aBtn('love',I('heart'),'heartBtn'+(likes.includes(ix)?' hearted':''),'',likes.includes(ix)?'取消收藏':'加入收藏',pressed(likes.includes(ix)));
  $('modeSwitch').setAttribute('aria-label',isSong()?'音乐类型':'讲故事的语言');$('modeSwitch').innerHTML=isSong()?collections.slice(0,localFiles.size?4:3).map((name,i)=>aBtn('group',i===3?'本机':name,'',i,name,pressed(i===filter))).join(''):modeLabels.map((label,i)=>aBtn('lang',label,'',i,label,pressed(mode===i))).join('');
  $('mainScrub').innerHTML=controls();
  $('mainControls').innerHTML=aBtn('previous',I('skip-back')+(isSong()?'上一首':'上一篇'),'jump')+primary()+aBtn('next',I('skip-forward')+(isSong()?'下一首':'下一篇'),'jump');
  $('mainTools').innerHTML=(b.local?aBtn('removeTrack',I('trash-2')+'移除歌曲','tool'):aBtn('read',I('book-open-text')+(isSong()?(b.vocal?'看歌词':'跟着唱'):'大字原文'),'tool'))+'<i></i>'+(isSong()?'':aBtn('voice',I('mic')+'家人原声','tool'+(originalOn()?' activeVoice':''))+'<i></i>')+aBtn('rate',I(asleep()?'moon':'volume-2')+'<span class="rateLabel">'+rateLabel()+'</span>','tool');
- $('soundError').hidden=true;currentPara=-1;shelf();switchStatus();displayTimer='';showClock();sync();appState()
+ $('soundError').hidden=true;currentPara=-1;shelf();switchStatus();displayTimer='';showClock();sync();appState();paintNotice()
 }
 function rateLabel(){return asleep()?'轻柔哄睡':speed===1?(isSong()?'正常速度':'正常语速'):speed===.85?'慢速播放':'稍快播放'}
 // Browser-only audio store. Never copy imported files to the site's data bundle.
@@ -1689,16 +1708,85 @@ function setupStage(){
  reduce.addEventListener?.('change',()=>{if(reduce.matches)draw(0);else start()});prepare()
 }
 
+// The first visit can begin before a worker takes control.
+const mirrorRoot='https://derekmind-yiya-time.ms.show/';
+function firstSource(file){
+ return !navigator.serviceWorker?.controller&&/^\d\d-(?:(?:zh|en|music)-)?[a-f0-9]{10}\.(?:webp|mp3)$/.test(file)?mirrorRoot+file:file
+}
+let waitStarted=0,slowTimer,networkTimer,slowAudio=false,lastHint='',heartbeat=0,firstFallback=false;
+function sendMedia(type){
+ try{(navigator.serviceWorker?.controller||swReg?.active)?.postMessage({type})}catch{}
+}
+function paintNotice(){
+ if(!$('trackNotice'))return;
+ const waiting=!!waitStarted&&playing;
+ const label=waiting?(slowAudio?'网络较慢，仍在缓冲…':'正在缓冲，稍后自动播放'):'';
+ const download=savingOffline?'离线下载中'+(fileCount?'　'+savedCount+' / '+fileCount:''):'';
+ const fault=$('soundError')&&!$('soundError').hidden;
+ const text=fault?$('soundError').textContent:label;
+ const hint=text||download;
+ const row=$('trackNotice');
+ row.hidden=!hint;
+ $('audioWait').textContent=text;
+ $('audioWait').hidden=!text;
+ $('downloadLine').hidden=!download;
+ $('downloadCount').textContent=download;
+ $('tryAudio').hidden=!fault&&!slowAudio;
+ const mini=$('miniTitle');
+ if(mini)mini.textContent=waiting?'正在缓冲…':fault?'播放失败，点此返回':currentBook().zh;
+ if($('readNotice')){$('readNotice').textContent=text||download;$('readNotice').hidden=!hint}
+ if(lastHint!==text){lastHint=text;$('loadAnnouncement').textContent=text}
+}
+function clearPending(){
+ clearTimeout(slowTimer);clearTimeout(networkTimer);
+ waitStarted=0;slowAudio=false;
+}
+function showPending(){
+ if(!playing||player.ended||waitStarted)return;
+ waitStarted=Date.now();
+ sendMedia('priority');
+ slowTimer=setTimeout(()=>{if(waitStarted&&playing){slowAudio=true;paintNotice()}},8000);
+ networkTimer=setTimeout(()=>{if(waitStarted&&playing)errorAudio()},35000);
+ refreshButtons()
+}
+function soundArrived(){
+ if(!playing||player.paused||player.ended)return;
+ if(waitStarted){clearPending();heartbeat=0;refreshButtons()}
+ if(Date.now()-heartbeat>9000||!heartbeat){heartbeat=Date.now();sendMedia('playing')}
+}
+function resetPending(){
+ if(playing)return;
+ if(waitStarted||heartbeat){clearPending();heartbeat=0;sendMedia('idle')}
+}
+function retrySound(){
+ stopTrack();loaded='';firstFallback=true;
+ loadAt(ended?0:when,true)
+}
+function pauseQueue(){
+ swMessage('pause');
+ if($('pauseQueue'))$('pauseQueue').disabled=true
+}
+player.addEventListener('waiting',()=>{if(!player.paused)showPending()});
+player.addEventListener('stalled',()=>{if(!player.paused&&player.readyState<3)showPending()});
+player.addEventListener('playing',soundArrived);
+player.addEventListener('timeupdate',()=>{if(!player.seeking&&player.readyState>=3&&player.currentTime>0)soundArrived()});
+player.addEventListener('pause',()=>{if(!playing){resetPending();paintNotice()}});
+document.addEventListener('error',e=>{
+ const t=e.target;
+ if(t instanceof HTMLImageElement&&t.src.startsWith(mirrorRoot))t.src=t.src.slice(mirrorRoot.length)
+},true);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&swReg)swMessage('status')});
+
 function initTales(){
  getPrefs();
  portal.innerHTML='<header class="taleHead"><div><button data-app="return" class="topTool backTool">'+I('chevron-left')+'返回播放</button><div class="wordmark">'+menuLogo+'咿呀时光</div><button type="button" data-app="top" class="topTool" id="headingTool"></button></div></header>'+
- '<div class="wrap" role="main"><nav class="libraryTabs" aria-label="主导航">'+aBtn('library',I('book-open-text')+'听故事','',0)+aBtn('library',I('music-2')+'听音乐','',1)+'<button id="browse" data-value="browse" data-app="browse"></button><button data-value="mine" data-app="mine">'+I('user-round')+'我的</button></nav><section id="mine"></section><div class="mini"><button data-app="return"><img alt="" id="miniArt"><span id="miniTitle"></span></button><button data-app="toggle" id="miniPlay"></button></div><article class="now"><img src="'+currentBook().art+'" alt="" hidden id="showCover"><canvas id="stage" class="cover" width="620" height="410" aria-hidden="true"></canvas><div><div class="playerB"><div class="titleArea" aria-live="polite"><h1 id="titleZh"></h1><p id="titleEn" lang="en" class="engTitle"></p><p id="sourceNote"></p></div><div id="heartBox"></div></div><div class="toggle" id="modeSwitch" role="group" aria-label="讲故事的语言"></div><div id="mainScrub"></div><div id="mainControls" class="ctls"></div>'+playOptions()+'<div class="tools" id="mainTools"></div><p class="errorMsg" id="soundError" role="alert" hidden></p></div></article>'+
+ '<div class="wrap" role="main"><nav class="libraryTabs" aria-label="主导航">'+aBtn('library',I('book-open-text')+'听故事','',0)+aBtn('library',I('music-2')+'听音乐','',1)+'<button id="browse" data-value="browse" data-app="browse"></button><button data-value="mine" data-app="mine">'+I('user-round')+'我的</button></nav><section id="mine"></section><div class="mini"><button data-app="return"><img alt="" crossorigin="anonymous" id="miniArt"><span id="miniTitle"></span></button><button data-app="toggle" id="miniPlay"></button></div><article class="now"><img crossorigin="anonymous" src="'+firstSource(currentBook().art)+'" alt="" hidden id="showCover"><canvas id="stage" class="cover" width="620" height="410" aria-hidden="true"></canvas><div><div class="playerB"><div class="titleArea" aria-live="polite"><h1 id="titleZh"></h1><p id="titleEn" lang="en" class="engTitle"></p><p id="sourceNote"></p></div><div id="heartBox"></div></div><div class="toggle" id="modeSwitch" role="group" aria-label="讲故事的语言"></div><div id="mainScrub"></div><div id="mainControls" class="ctls"></div><span id="loadAnnouncement" role="status" aria-live="polite"></span><div id="trackNotice" hidden><div id="audioWait"></div><button type="button" id="tryAudio" data-app="retrySound" hidden>重新播放</button><div class="noticeRow" id="downloadLine" hidden><span id="downloadCount"></span><button id="pauseQueue" type="button" data-app="pauseQueue">暂停下载</button></div></div>'+playOptions()+'<div class="tools" id="mainTools"></div><p class="errorMsg" id="soundError" style="display:none" hidden></p></div></article>'+
  '<section class="shelfBlock" aria-labelledby="shelfTitle"><div class="shelfName"><h2 id="shelfTitle">故事书架 <span id="shelfTotal"></span></h2><div id="shelfTabs" class="shelfTabs" role="group" aria-label="故事分类"></div></div><div class="finder">'+I('search')+'<input id="findBook" aria-label="按故事名搜索" placeholder="输入故事名，中文英文都可以" autocomplete="off">'+aBtn('clearSearch',I('x'),'closeNap','','清空搜索','id="resetFind" hidden')+'</div><ul class="listing" id="storyList"></ul><p class="blank" id="emptyBooks" hidden>点故事标题旁的爱心，就能收藏。</p></section><footer>陪在宝宝身边，宝宝想休息就停一停。</footer></div>';
  headAudio()
 }
 function refreshButtons(){
- miniSync();
- document.querySelectorAll('.listenBtn').forEach(el=>{const text=stepLabel();if(el.textContent!==text)el.innerHTML=I(playing?'pause':'play')+'<span>'+text+'</span>'});
+ resetPending();miniSync();paintNotice();
+ document.querySelectorAll('.listenBtn').forEach(el=>{const text=stepLabel();el.toggleAttribute('data-busy',!!waitStarted);if(waitStarted)el.setAttribute('aria-label','正在缓冲，点此取消播放');else el.removeAttribute('aria-label');if(el.textContent!==text)el.innerHTML=I(playing?'pause':'play')+'<span>'+text+'</span>'});
  const item=portal.querySelector('.choose.current');if(item){item.setAttribute('aria-label',(playing?'暂停':'播放')+currentBook().zh);item.querySelector('.itemPlay').innerHTML=I(playing?'pause':'play')}
 }
 function lineAt(){
@@ -1729,14 +1817,18 @@ function stopTrack(){
  serial++;playing=false;player.pause();refreshButtons()
 }
 function errorAudio(){
- stopTrack();$('soundError').hidden=false;
- $('soundError').textContent='暂时无法播放。请检查网络，或用浏览器打开完整的离线网页。';
+ if(!firstFallback&&playing&&player.src.startsWith(mirrorRoot)){retrySound();return}
+ stopTrack();loaded='';$('soundError').hidden=false;
+ $('soundError').textContent=navigator.onLine===false?'当前没有网络，请联网后重试。':savingOffline?'播放未成功，可以先暂停下载再重试。':'暂时无法播放，请检查网络后重试。';
+ paintNotice();
  if(book.open)book.close()
 }
 function begin(){
  if(due())return;
  activateSoft();soften();
- const turn=++serial;playing=true;ended=false;refreshButtons();$('soundError').hidden=true;
+ const turn=++serial;playing=true;ended=false;$('soundError').hidden=true;
+ clearPending();heartbeat=0;
+ if(player.readyState<3)showPending();else refreshButtons();
  player.playbackRate=speed;
  try{const req=player.play();if(req)req.catch(e=>{if(turn===serial&&e.name!=='AbortError'){if(e.name==='NotAllowedError'&&customURL){stopTrack();toast('合成完成，点播放故事开始听')}else errorAudio()}})}catch{errorAudio()}
 }
@@ -1753,7 +1845,9 @@ function loadAt(time,resume){
  const seek=actual-offset();
  if(old!==loaded){
   serial++;player.pause();
-  player.src=personal?customURL:currentBook().audio[part];player.load()
+  const url=personal?customURL:currentBook().audio[part],src=firstFallback?url:firstSource(url);
+  if(src.startsWith(mirrorRoot))player.crossOrigin='anonymous';else player.removeAttribute('crossorigin');
+  player.src=src;player.load()
  }
  positionPending=seek;
  if(player.readyState>=1){player.currentTime=seek;positionPending=null}
@@ -1772,7 +1866,7 @@ player.addEventListener('timeupdate',()=>{
 });
 player.addEventListener('ended',()=>{
  if(!player.ended||!playing)return;
- afterStory()
+ clearPending();heartbeat=0;sendMedia('idle');afterStory()
 });
 player.addEventListener('error',()=>{if(player.error&&loaded)errorAudio()});
 player.addEventListener('pause',()=>{if(playing&&player.paused&&!player.ended&&player.readyState>1){playing=false;refreshButtons();keepPlace()}});
@@ -1797,12 +1891,12 @@ function togglePlay(){
 }
 function readBook(){
  const b=currentBook(),l=lineAt()[0];
- delete book.dataset.spoken;book.innerHTML='<div class="readHead"><h2 id="bookName">'+b.zh+'</h2>'+aBtn('dismiss',I('x')+'关闭','tool')+'</div><section id="passage" aria-label="'+(isSong()?'跟唱提示':'故事原文')+'">'+b.lines.map(([zh,en],i)=>aBtn('line',(mode!==1?'<span>'+zh+'</span>':'')+(mode!==0?'<span lang="en">'+en+'</span>':''),'para',i)).join('')+'</section><div class="readerBar"><div class="readerOptions">'+aBtn('timer',I('moon')+'<span data-clock>定时关闭</span>','tool')+'</div>'+controls()+'<div class="rowBtns">'+aBtn('restart','从头听','tool')+primary()+aBtn('rate','<span id="shortRate">'+(asleep()?'轻柔哄睡':speed+' 倍')+'</span>','tool')+'</div><span hidden id="bookLang">'+modeLabels[l]+'</span></div>';
+ delete book.dataset.spoken;book.innerHTML='<div class="readHead"><h2 id="bookName">'+b.zh+'</h2>'+aBtn('dismiss',I('x')+'关闭','tool')+'</div><section id="passage" aria-label="'+(isSong()?'跟唱提示':'故事原文')+'">'+b.lines.map(([zh,en],i)=>aBtn('line',(mode!==1?'<span>'+zh+'</span>':'')+(mode!==0?'<span lang="en">'+en+'</span>':''),'para',i)).join('')+'</section><div class="readerBar"><div id="readNotice" role="status" hidden></div><div class="readerOptions">'+aBtn('timer',I('moon')+'<span data-clock>定时关闭</span>','tool')+'</div>'+controls()+'<div class="rowBtns">'+aBtn('restart','从头听','tool')+primary()+aBtn('rate','<span id="shortRate">'+(asleep()?'轻柔哄睡':speed+' 倍')+'</span>','tool')+'</div><span hidden id="bookLang">'+modeLabels[l]+'</span></div>';
  if(isSong()){
  const info=document.createElement('p');info.className='songInfo';info.textContent=(b.vocal?'合成演唱 · ':'器乐伴奏 · ')+b.source;
  $('passage').appendChild(info)
  }
- if(!book.open)book.showModal();displayTimer='';showClock();sync(true)
+ if(!book.open)book.showModal();displayTimer='';showClock();sync(true);refreshButtons()
 }
 book.addEventListener('close',()=>{book.innerHTML='';currentPara=-1});
 function storyClick(e){
